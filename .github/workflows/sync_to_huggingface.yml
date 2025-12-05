@@ -7,7 +7,6 @@ on:
 jobs:
   sync:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
 
@@ -18,13 +17,16 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git config --global user.name "github-actions[bot]"
 
-          # Clone the HF Space repo
           git clone https://USER:$HF_TOKEN@huggingface.co/spaces/azizulabedinazmi/RMP-Classification-System hf_space
 
-          # Copy everything from the GitHub repo into the HF repo
-          rsync -av --exclude='.git' ./ hf_space/
+          rsync -av \
+            --exclude='.git' \
+            --exclude='assets/' \
+            --exclude='models/' \
+            --exclude='.gitattributes' \
+          ./ hf_space/
 
           cd hf_space
           git add .
-          git commit -m "Sync from GitHub" || echo "No changes to commit"
+          git commit -m "Sync from GitHub (no binaries)" || echo "No changes"
           git push
