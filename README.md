@@ -8,7 +8,7 @@ sdk_version: 4.44.0
 app_file: app.py
 pinned: false
 license: mit
-short_description: Rare medicinal plant classification with self-supervised ViTs and XAI
+short_description: ViT-based rare medicinal plant classification with XAI
 ---
 
 # 🌿 RMP Classification System
