@@ -13,6 +13,7 @@ import sqlite3
 import datetime
 import io
 import pandas as pd
+import platform
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -453,7 +454,7 @@ class RMPResearcherApp:
             theta=categories,
             fill='toself',
             name='Confidence',
-            line_color='#00ff9d',
+            line_color="#08f500",
             fillcolor='rgba(0, 255, 157, 0.2)'
         ))
         
@@ -463,9 +464,10 @@ class RMPResearcherApp:
                 bgcolor='rgba(0,0,0,0)'
             ),
             paper_bgcolor='rgba(0,0,0,0)',
-            font_color="white",
+            font=dict(color='white'),
             showlegend=False,
-            margin=dict(l=40, r=40, t=20, b=20)
+            margin=dict(l=40, r=40, t=20, b=20),
+            template='plotly_dark'
         )
         return fig
 
@@ -519,8 +521,9 @@ class RMPResearcherApp:
             yaxis_range=[0, 100],
             paper_bgcolor='rgba(0,0,0,0)',
             plot_bgcolor='rgba(0,0,0,0.05)',
-            font_color="white",
-            margin=dict(l=40, r=40, t=40, b=80)
+            font=dict(color='white'),
+            margin=dict(l=40, r=40, t=40, b=80),
+            template='plotly_dark'
         )
         
         return fig
@@ -707,7 +710,7 @@ def generate_report_wrapper(image, model_key, xai_mode):
         traceback.print_exc()
         return None
 
-with gr.Blocks() as demo:
+with gr.Blocks(title="RMP Classification System") as demo:
     
     gr.Markdown("""
     # 🌿 RMP-Classification System
@@ -736,6 +739,49 @@ with gr.Blocks() as demo:
     }
     setClientIP();
     </script>
+    
+    <style>
+    /* Dynamic theme detection - applies based on system/browser theme */
+    :root {
+        color-scheme: light dark;
+    }
+    
+    /* Light theme (default) */
+    @media (prefers-color-scheme: light) {
+        body, html {
+            --text-color: #000000;
+            --axis-text-color: black;
+        }
+    }
+    
+    /* Dark theme */
+    @media (prefers-color-scheme: dark) {
+        body, html {
+            --text-color: #ffffff;
+            --axis-text-color: white;
+        }
+    }
+    
+    /* Plotly text color adjustments */
+    .plotly-graph-div {
+        --text-color: var(--axis-text-color, white);
+    }
+    
+    .plotly text {
+        fill: var(--text-color, white);
+    }
+    
+    .plotly .xaxislayer text,
+    .plotly .yaxislayer text,
+    .plotly .ztitle text {
+        fill: var(--text-color, white);
+    }
+    
+    /* SVG text elements */
+    .plotly svg text {
+        fill: var(--text-color, white);
+    }
+    </style>
     """)
     
     with gr.Tabs():
@@ -1020,6 +1066,116 @@ with gr.Blocks() as demo:
                 generate_stats_report,
                 outputs=[comparison_plot, stats_md]
             )
+        
+        # --- TAB 6: Settings ---
+        with gr.TabItem("⚙️ Settings"):
+            gr.Markdown("""
+            ### ⚙️ System Settings & Configuration
+            Manage application preferences and view system information.
+            """)
+            
+            with gr.Row():
+                with gr.Column():
+                    gr.Markdown("### 📋 System Information")
+                    sys_info = gr.Textbox(
+                        value=f"""Platform: {platform.system()} {platform.release()}
+Python Version: {platform.python_version()}
+Device: {DEVICE}
+Database: {DB_NAME}
+Image Size: {IMAGE_SIZE}x{IMAGE_SIZE}
+Classes: {NUM_CLASSES}""",
+                        lines=8,
+                        max_lines=8,
+                        interactive=False,
+                        label="System Details"
+                    )
+                
+                with gr.Column():
+                    gr.Markdown("### 🗄️ Database Management")
+                    
+                    db_stats = gr.Textbox(
+                        value="Click 'Refresh' to load database statistics",
+                        lines=8,
+                        max_lines=8,
+                        interactive=False,
+                        label="Database Stats"
+                    )
+                    
+                    def get_db_stats():
+                        conn = sqlite3.connect(DB_NAME)
+                        c = conn.cursor()
+                        c.execute("SELECT COUNT(*) FROM logs")
+                        total_logs = c.fetchone()[0]
+                        
+                        c.execute("SELECT COUNT(DISTINCT model) FROM logs")
+                        unique_models = c.fetchone()[0]
+                        
+                        c.execute("SELECT COUNT(DISTINCT prediction) FROM logs")
+                        unique_predictions = c.fetchone()[0]
+                        
+                        conn.close()
+                        
+                        return f"""Total Predictions: {total_logs}
+Unique Models: {unique_models}
+Unique Classes: {unique_predictions}
+Database File: {DB_NAME}
+Status: ✅ Connected"""
+                    
+                    refresh_stats_btn = gr.Button("🔄 Refresh Stats", variant="primary")
+                    refresh_stats_btn.click(
+                        get_db_stats,
+                        outputs=[db_stats]
+                    )
+            
+            with gr.Row():
+                gr.Markdown("### 🧹 Maintenance Tools")
+            
+            with gr.Row():
+                with gr.Column():
+                    gr.Markdown("#### Clear Database")
+                    gr.Markdown("⚠️ **Warning**: This will permanently delete all prediction history.")
+                    
+                    def backup_and_clear():
+                        try:
+                            backup_path = f"rmp_history_backup_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+                            import shutil
+                            shutil.copy(DB_NAME, backup_path)
+                            
+                            conn = sqlite3.connect(DB_NAME)
+                            c = conn.cursor()
+                            c.execute("DELETE FROM logs")
+                            conn.commit()
+                            conn.close()
+                            
+                            return f"✅ Database cleared! Backup saved: {backup_path}"
+                        except Exception as e:
+                            return f"❌ Error: {str(e)}"
+                    
+                    clear_db_btn = gr.Button("🗑️ Clear & Backup Database", variant="stop")
+                    clear_result = gr.Textbox(interactive=False, label="Result")
+                    
+                    clear_db_btn.click(
+                        backup_and_clear,
+                        outputs=[clear_result]
+                    )
+                
+                with gr.Column():
+                    gr.Markdown("#### Model Cache")
+                    
+                    def clear_cache():
+                        try:
+                            app_logic.models.clear()
+                            return "✅ Model cache cleared successfully"
+                        except Exception as e:
+                            return f"❌ Error: {str(e)}"
+                    
+                    clear_cache_btn = gr.Button("💾 Clear Model Cache", variant="secondary")
+                    cache_result = gr.Textbox(interactive=False, label="Result")
+                    
+                    clear_cache_btn.click(
+                        clear_cache,
+                        outputs=[cache_result]
+                    )
 
     gr.HTML("""
     <div style="text-align: center; margin-top: 2rem; opacity: 0.7;">
@@ -1029,4 +1185,26 @@ with gr.Blocks() as demo:
     """)
 
 if __name__ == "__main__":
-    demo.launch(share=False)
+    # Compatible launch configuration
+    import os
+    
+    # Get environment variables or use defaults
+    server_name = os.getenv("GRADIO_SERVER_NAME", "localhost")
+    server_port = int(os.getenv("PORT", os.getenv("GRADIO_SERVER_PORT", "7860")))
+    # Enable sharing for both local development and Azure deployment
+    share_app = os.getenv("GRADIO_SHARE", "true").lower() == "False"
+    
+    print(f"🌿 RMP-Classification System App...")
+    print(f"🌐 Server: {server_name}:{server_port}")
+    print(f"🔗 Share: {share_app}")
+    # demo.launch(server_name=server_name, server_port=server_port, share=share_app)
+    demo.launch(
+        share=share_app,
+        server_name=server_name,
+        server_port=server_port,
+        show_error=True,
+        inbrowser=True,
+        quiet=False,
+        favicon_path=None,
+        ssl_verify=False
+    )
