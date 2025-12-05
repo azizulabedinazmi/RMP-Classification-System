@@ -4,6 +4,8 @@ models/
 # Exception: Allow specific models to be pushed via Git LFS
 !models/barlow_twins_vit_base/
 !models/barlow_twins_vit_base/barlow_twins_vit_base_classifier_final.pth
+!models/byol_vit_base/
+!models/byol_vit_base/byol_vit_base_classifier_final.pth
 !models/moco_v2_vit_base/
 !models/moco_v2_vit_base/moco_v2_vit_base_classifier_final.pth
 !models/nnclr_vit_base/
