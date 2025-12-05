@@ -861,12 +861,12 @@ with gr.Blocks() as demo:
 
             def compare_xai(img, xai_mode):
                 if img is None:
-                    label_updates = [gr.Markdown.update(value=lbl) for lbl in [
+                    labels = [
                         "### SimCLR v1 (-)", "### SimCLR v2 (-)", "### BYOL (-)",
                         "### Barlow Twins (-)", "### NNCLR (-)", "### MoCo v2 (-)"
-                    ]]
+                    ]
                     visuals = [None] * 6
-                    return label_updates + visuals
+                    return labels + visuals
 
                 visuals = []
                 labels = []
@@ -884,8 +884,7 @@ with gr.Blocks() as demo:
                     visuals.append(visual)
                     labels.append(f"### {model_name} ({xai_mode})")
 
-                label_updates = [gr.Markdown.update(value=lbl) for lbl in labels]
-                return label_updates + visuals
+                return labels + visuals
 
             wb_btn.click(
                 compare_xai,
