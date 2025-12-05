@@ -2,17 +2,18 @@ name: Sync to Hugging Face
 on:
   push:
     branches:
-      - main
+      - main # Or your desired branch
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Sync to Hugging Face
-        uses: huggingface/actions@v1
+      - name: Sync with Hugging Face Hub
+        uses: nateraw/huggingface-sync-action@v0.0.5 # Use the latest version
         with:
-          token: ${{ secrets.HF_TOKEN }}
-          repository: azizulabedinazmi/RMP-Classification-System
-          path: .
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: 'azizulabedinazmi/RMP-Classification-System' # Replace with your HF repo ID
+          hf_token: ${{ secrets.HF_TOKEN }}
+          repo_type: 'space' # Or 'model', 'dataset'
+          private: false # Set to true for private repos
