@@ -1,4 +1,5 @@
 name: Sync to Hugging Face
+
 on:
   push:
     branches:
@@ -10,9 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Sync to Hugging Face Space
-        uses: huggingface/actions@v1
+      - name: Sync to Hugging Face
+        uses: huggingface/hub-actions@v1
         with:
+          repo: azizulabedinazmi/RMP-Classification-System
           token: ${{ secrets.HF_TOKEN }}
-          repository: azizulabedinazmi/RMP-Classification-System
-          path: .
