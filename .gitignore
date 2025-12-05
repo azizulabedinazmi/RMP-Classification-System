@@ -1,6 +1,10 @@
 # Model files (too large for GitHub, download separately)
 models/
 
+# Exception: Allow specific model(s) to be pushed via Git LFS
+!models/barlow_twins_vit_base/
+!models/barlow_twins_vit_base/barlow_twins_vit_base_classifier_final.pth
+
 # Python
 __pycache__/
 *.py[cod]
