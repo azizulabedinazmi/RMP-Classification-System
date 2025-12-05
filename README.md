@@ -59,7 +59,13 @@ python app.py
 ├── app.py
 ├── requirements.txt
 ├── class_names.txt          # optional 17-line class list
-├── models/
+├── assets/                  # 📸 Screenshots folder (create this)
+│   ├── ui-overview.png
+│   ├── tab-diagnostic.png
+│   ├── tab-xai.png
+│   ├── tab-batch.png
+│   └── tab-history.png
+├── models/                  # Download separately
 │   ├── simclr_v1_vit_base_classifier_final.pth (or nested as *_vit_base/...)
 │   ├── simclr_v2_vit_base_classifier_final.pth
 │   ├── byol_vit_base_classifier_final.pth
@@ -72,14 +78,14 @@ python app.py
 
 ---
 
-## 🖼️ Screens (placeholders)
-- `assets/ui-overview.png`
-- `assets/tab-diagnostic.png`
-- `assets/tab-xai.png`
-- `assets/tab-batch.png`
-- `assets/tab-history.png`
+## 🖼️ Screenshots
 
-Replace with real screenshots or adjust paths.
+### 🎬 Screenshots (Once Added)
+![UI Overview](assets/ui-overview.png)
+![Diagnostic Lab](assets/tab-diagnostic.png)
+![XAI Workbench](assets/tab-xai.png)
+![Batch Processor](assets/tab-batch.png)
+![Prediction History](assets/tab-history.png)
 
 ---
 
@@ -248,7 +254,7 @@ sequenceDiagram
 ---
 
 ## 📜 License
-MIT
+[![License: CC BY 4.0](https://img.shields.io/badge/License-CC_BY_4.0-yellow.svg)](./LICENSE)
 
 ---
 
