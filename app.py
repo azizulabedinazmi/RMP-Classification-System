@@ -10,6 +10,8 @@ import numpy as np
 import cv2
 import json
 import sqlite3
+from pymongo import MongoClient
+from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
 import datetime
 import io
 import pandas as pd
@@ -23,13 +25,20 @@ from captum.attr import IntegratedGradients
 from sklearn.decomposition import PCA
 import warnings
 from tqdm import tqdm
+from huggingface_hub import hf_hub_download
+import traceback
 
 # --- Configuration & Setup ---
 warnings.filterwarnings('ignore')
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+DEVICE_NAME = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
 IMAGE_SIZE = 224
 NUM_CLASSES = 17
-DB_NAME = 'rmp_history.db'
+# MongoDB Configuration
+MONGO_URI = os.getenv("MONGODB_URI", "mongodb+srv://azmi:azmi@rmp-db.vhcs4ma.mongodb.net/?appName=RMP-DB")
+DB_NAME = "RMP-DB"
+COLLECTION_NAME = "prediction_logs"
+HF_REPO_ID = "azizulabedinazmi/RMP-Classification-Models"
 
 # --- 1. Model Definitions (Matching Your Training Code) ---
 
@@ -294,18 +303,23 @@ class RMPResearcherApp:
         }
         
     def init_db(self):
-        conn = sqlite3.connect(DB_NAME)
-        c = conn.cursor()
-        c.execute('''CREATE TABLE IF NOT EXISTS logs
-                     (id INTEGER PRIMARY KEY, timestamp TEXT, 
-                      model TEXT, prediction TEXT, confidence REAL, image_name TEXT, ip TEXT)''')
-        # Backfill existing tables created without the IP column
         try:
-            c.execute("ALTER TABLE logs ADD COLUMN ip TEXT")
-        except sqlite3.OperationalError:
-            pass
-        conn.commit()
-        conn.close()
+            # Connect to MongoDB with 5 second timeout
+            self.mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
+            # Test connection
+            self.mongo_client.admin.command('ping')
+            self.db = self.mongo_client[DB_NAME]
+            self.collection = self.db[COLLECTION_NAME]
+            
+            # Create index on timestamp for faster queries
+            self.collection.create_index([("timestamp", -1)])
+            print("✅ MongoDB connected successfully")
+        except (ConnectionFailure, ServerSelectionTimeoutError) as e:
+            print(f"⚠️ MongoDB connection failed: {e}")
+            print("⚠️ App will continue without database logging")
+            self.mongo_client = None
+            self.db = None
+            self.collection = None
 
     def load_classes(self):
         default_classes = [f"RMP_Class_{i}" for i in range(NUM_CLASSES)]
@@ -327,23 +341,69 @@ class RMPResearcherApp:
             model = LinearClassifier(backbone.backbone, num_classes=NUM_CLASSES)
             
             file_key = self.available_architectures.get(architecture_key, architecture_key)
-            classifier_path = os.path.join(model_dir, f"{file_key}_vit_base_classifier_final.pth")
-            
-            if not os.path.exists(classifier_path):
-                folder_name = f"{file_key}_vit_base"
-                classifier_path = os.path.join(model_dir, folder_name, f"{file_key}_vit_base_classifier_final.pth")
-            
-            if os.path.exists(classifier_path):
-                print(f"✅ Loading from: {classifier_path}")
-                state_dict = torch.load(classifier_path, map_location=DEVICE, weights_only=True)
-                model.load_state_dict(state_dict, strict=False)
-                model.to(DEVICE)
-                model.eval()
-                self.models[architecture_key] = model
-                return model
-            else:
-                return f"❌ Model file not found: {classifier_path}"
+            os.makedirs(model_dir, exist_ok=True)
+
+            # Prefer local cache if present
+            candidate_local = [
+                os.path.join(model_dir, f"{file_key}_vit_base_classifier_final.pth"),
+                os.path.join(model_dir, f"{file_key}_vit_base", f"{file_key}_vit_base_classifier_final.pth")
+            ]
+
+            weight_path = None
+            for local_path in candidate_local:
+                if os.path.exists(local_path):
+                    weight_path = local_path
+                    print(f"✅ Found local model: {local_path}")
+                    break
+
+            # 2️⃣ FALLBACK: Download from HuggingFace Hub if not found locally
+            if weight_path is None:
+                print(f"⚠️ Local model not found, downloading from HuggingFace...")
+                download_targets = [
+                    f"{file_key}_vit_base_classifier_final.pth",
+                    f"{file_key}_vit_base/{file_key}_vit_base_classifier_final.pth"
+                ]
+                last_err = None
+                for target in download_targets:
+                    try:
+                        print(f"📥 Attempting download: {target}")
+                        weight_path = hf_hub_download(
+                            repo_id=HF_REPO_ID,
+                            filename=target,
+                            repo_type="model",
+                            local_dir=model_dir,
+                            local_dir_use_symlinks=False
+                        )
+                        if os.path.exists(weight_path):
+                            print(f"✅ Downloaded from HuggingFace: {target}")
+                            break
+                        else:
+                            weight_path = None
+                    except Exception as download_error:
+                        print(f"⚠️ Download failed for {target}: {download_error}")
+                        last_err = download_error
+                        weight_path = None
+                
+                # 3️⃣ ERROR: Both local and HuggingFace failed
+                if weight_path is None:
+                    error_msg = f"❌ Model not found locally or on HuggingFace for {architecture_key}"
+                    if last_err:
+                        error_msg += f"\nLast error: {last_err}"
+                    print(error_msg)
+                    return error_msg
+
+            # 4️⃣ SUCCESS: Load the model weights
+            print(f"✅ Loading weights from: {weight_path}")
+            state_dict = torch.load(weight_path, map_location=DEVICE, weights_only=True)
+            model.load_state_dict(state_dict, strict=False)
+            model.to(DEVICE)
+            model.eval()
+            self.models[architecture_key] = model
+            print(f"✅ {architecture_key} loaded and ready!")
+            return model
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             return f"❌ Error loading model: {str(e)}"
 
     def _get_target_layer(self, model):
@@ -472,38 +532,72 @@ class RMPResearcherApp:
         return fig
 
     def log_prediction(self, model, pred, conf, img_name="upload", ip="unknown"):
-        conn = sqlite3.connect(DB_NAME)
-        c = conn.cursor()
-        c.execute("INSERT INTO logs (timestamp, model, prediction, confidence, image_name, ip) VALUES (?, ?, ?, ?, ?, ?)",
-                  (datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'), model, pred, conf, img_name, ip))
-        conn.commit()
-        conn.close()
+        if self.collection is None:
+            return  # Skip if database not connected
+        
+        try:
+            doc = {
+                "timestamp": datetime.datetime.now(),
+                "model": model,
+                "prediction": pred,
+                "confidence": float(conf),
+                "image_name": img_name,
+                "ip": ip
+            }
+            self.collection.insert_one(doc)
+        except Exception as e:
+            print(f"Database log error: {e}")
     
     def get_prediction_history(self, limit=100):
-        conn = sqlite3.connect(DB_NAME)
-        query = f"SELECT timestamp, model, prediction, confidence, image_name, ip FROM logs ORDER BY id DESC LIMIT {limit}"
-        df = pd.read_sql_query(query, conn)
-        conn.close()
-        return df
+        if self.collection is None:
+            return pd.DataFrame(columns=['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip'])
+        
+        try:
+            cursor = self.collection.find().sort("timestamp", -1).limit(limit)
+            data = list(cursor)
+            # Convert MongoDB documents to DataFrame
+            df = pd.DataFrame(data)
+            if not df.empty:
+                df = df[['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip']]
+            return df
+        except Exception as e:
+            print(f"Database query error: {e}")
+            return pd.DataFrame(columns=['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip'])
     
     def get_model_statistics(self):
-        conn = sqlite3.connect(DB_NAME)
-        c = conn.cursor()
+        if self.collection is None:
+            return {}
         
-        stats = {}
-        for model_name in self.available_architectures.keys():
-            c.execute("SELECT AVG(confidence), COUNT(*), MAX(confidence), MIN(confidence) FROM logs WHERE model=?", (model_name,))
-            result = c.fetchone()
-            if result[1] > 0:
-                stats[model_name] = {
-                    'avg_confidence': result[0] or 0,
-                    'total_predictions': result[1],
-                    'max_confidence': result[2] or 0,
-                    'min_confidence': result[3] or 0
-                }
-        
-        conn.close()
-        return stats
+        try:
+            stats = {}
+            for model_name in self.available_architectures.keys():
+                # MongoDB aggregation pipeline
+                pipeline = [
+                    {"$match": {"model": model_name}},
+                    {"$group": {
+                        "_id": "$model",
+                        "count": {"$sum": 1},
+                        "avg_confidence": {"$avg": "$confidence"},
+                        "max_confidence": {"$max": "$confidence"},
+                        "min_confidence": {"$min": "$confidence"}
+                    }}
+                ]
+                result = list(self.collection.aggregate(pipeline))
+                
+                if result:
+                    stats[model_name] = {
+                        'total_predictions': result[0]['count'],
+                        'avg_confidence': result[0].get('avg_confidence', 0) or 0,
+                        'max_confidence': result[0].get('max_confidence', 0) or 0,
+                        'min_confidence': result[0].get('min_confidence', 0) or 0
+                    }
+                else:
+                    stats[model_name] = {'total_predictions': 0, 'avg_confidence': 0.0, 'max_confidence': 0.0, 'min_confidence': 0.0}
+            
+            return stats
+        except Exception as e:
+            print(f"Database statistics error: {e}")
+            return {}
     
     def create_confidence_distribution_plot(self, preds):
         categories = [p['class'][:20] for p in preds]
@@ -574,7 +668,21 @@ class RMPResearcherApp:
 
 app_logic = RMPResearcherApp()
 
-def process_single(image, model_key, xai_mode, enable_gradcam, top_k=5, conf_threshold=0.0, ip_text="", request: gr.Request=None):
+# Monkeypatch to disable problematic API schema generation in Gradio 4.44.1
+import gradio_client.utils as client_utils
+original_json_schema_to_python_type = client_utils.json_schema_to_python_type
+
+def patched_json_schema_to_python_type(schema):
+    """Gracefully handle schema parsing errors"""
+    try:
+        return original_json_schema_to_python_type(schema)
+    except (TypeError, AttributeError, KeyError) as e:
+        # Return a safe default type on error
+        return "Any"
+
+client_utils.json_schema_to_python_type = patched_json_schema_to_python_type
+
+def process_single(image, model_key, xai_mode, enable_gradcam, top_k=5, conf_threshold=0.0, ip_text="", img_filename="upload", request: gr.Request = None):
     preds, radar, visual, status = app_logic.predict_and_xai(image, model_key, xai_mode)
     if status != "Success":
         return status, None, None, None, None
@@ -590,9 +698,24 @@ def process_single(image, model_key, xai_mode, enable_gradcam, top_k=5, conf_thr
     for p in filtered_preds[1:]:
         out_md += f"- {p['class']}: {p['score']*100:.1f}%\n"
     
-    # Log to database
-    client_ip = ip_text or (request.client.host if request else "unknown")
-    app_logic.log_prediction(model_key, filtered_preds[0]['class'], filtered_preds[0]['score'], ip=client_ip)
+    # Log to database - Get real IP from request object
+    client_ip = "unknown"
+    if request:
+        # Check for forwarded IP (if behind proxy/load balancer)
+        client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        # Fallback to direct client IP
+        if not client_ip and hasattr(request, "client") and request.client:
+            client_ip = request.client.host
+        # Last fallback to JS-provided IP
+        if not client_ip:
+            client_ip = ip_text or "unknown"
+    else:
+        client_ip = ip_text or "unknown"
+    
+    # Extract image filename from Gradio image input
+    img_name = img_filename if img_filename and img_filename != "" else "upload"
+    
+    app_logic.log_prediction(model_key, filtered_preds[0]['class'], filtered_preds[0]['score'], img_name=img_name, ip=client_ip)
     
     conf_dist = app_logic.create_confidence_distribution_plot(filtered_preds)
     gradcam_original = image if enable_gradcam else None
@@ -600,11 +723,23 @@ def process_single(image, model_key, xai_mode, enable_gradcam, top_k=5, conf_thr
     
     return out_md, conf_dist, radar, gradcam_original, gradcam_heatmap
 
-def process_batch(files, model_keys, conf_threshold=0.0, ip_text="", request: gr.Request=None):
+def process_batch(files, model_keys, conf_threshold=0.0, ip_text="", request: gr.Request = None):
     if not files or not model_keys:
         return None, "Please upload images and select at least one model"
     
-    client_ip = ip_text or (request.client.host if request else "unknown")
+    # Get real IP from request object
+    client_ip = "unknown"
+    if request:
+        # Check for forwarded IP (if behind proxy/load balancer)
+        client_ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        # Fallback to direct client IP
+        if not client_ip and hasattr(request, "client") and request.client:
+            client_ip = request.client.host
+        # Last fallback to JS-provided IP
+        if not client_ip:
+            client_ip = ip_text or "unknown"
+    else:
+        client_ip = ip_text or "unknown"
 
     results = []
     for f in files:
@@ -782,6 +917,27 @@ with gr.Blocks(title="RMP Classification System") as demo:
         fill: var(--text-color, white);
     }
     </style>
+    
+    <script>
+    // Capture image filename when uploaded
+    document.addEventListener('DOMContentLoaded', function() {
+        const observer = new MutationObserver(function() {
+            const imageInput = document.querySelector('#diagnostic_image input[type=\"file\"]');
+            const filenameBox = document.querySelector('#diagnostic_img_filename textarea');
+            
+            if (imageInput && filenameBox) {
+                imageInput.addEventListener('change', function(e) {
+                    if (e.target.files && e.target.files[0]) {
+                        filenameBox.value = e.target.files[0].name;
+                        filenameBox.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                });
+                observer.disconnect();
+            }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+    });
+    </script>
     """)
     
     with gr.Tabs():
@@ -799,7 +955,8 @@ with gr.Blocks(title="RMP Classification System") as demo:
             
             with gr.Row():
                 with gr.Column(scale=1):
-                    in_img = gr.Image(type="pil", label="📷 Specimen Upload", height=300)
+                    in_img = gr.Image(type="pil", label="📷 Specimen Upload", height=300, elem_id="diagnostic_image")
+                    img_filename = gr.Textbox(value="", visible=False, elem_id="diagnostic_img_filename")
                     
                     with gr.Row():
                         model_sel = gr.Dropdown(
@@ -853,7 +1010,7 @@ with gr.Blocks(title="RMP Classification System") as demo:
             
             analyze_btn.click(
                 process_single, 
-                inputs=[in_img, model_sel, xai_sel, enable_gradcam, top_k_slider, conf_thresh, client_ip_box], 
+                inputs=[in_img, model_sel, xai_sel, enable_gradcam, top_k_slider, conf_thresh, client_ip_box, img_filename], 
                 outputs=[out_info, conf_dist_plot, out_radar, gradcam_orig, gradcam_heat]
             )
             
@@ -1015,12 +1172,15 @@ with gr.Blocks(title="RMP Classification System") as demo:
             )
             
             def clear_history():
-                conn = sqlite3.connect(DB_NAME)
-                c = conn.cursor()
-                c.execute("DELETE FROM logs")
-                conn.commit()
-                conn.close()
-                return pd.DataFrame(columns=["Timestamp", "Model", "Prediction", "Confidence", "Image Name", "IP"])
+                if app_logic.collection is None:
+                    return pd.DataFrame(columns=['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip'])
+                
+                try:
+                    app_logic.collection.delete_many({})
+                    return pd.DataFrame(columns=['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip'])
+                except Exception as e:
+                    print(f"Clear history error: {e}")
+                    return pd.DataFrame(columns=['timestamp', 'model', 'prediction', 'confidence', 'image_name', 'ip'])
             
             refresh_history_btn.click(
                 load_history,
@@ -1080,8 +1240,9 @@ with gr.Blocks(title="RMP Classification System") as demo:
                     sys_info = gr.Textbox(
                         value=f"""Platform: {platform.system()} {platform.release()}
 Python Version: {platform.python_version()}
-Device: {DEVICE}
-Database: {DB_NAME}
+Device: {DEVICE} ({DEVICE_NAME})
+Database: MongoDB Atlas
+Collection: {COLLECTION_NAME}
 Image Size: {IMAGE_SIZE}x{IMAGE_SIZE}
 Classes: {NUM_CLASSES}""",
                         lines=8,
@@ -1102,24 +1263,22 @@ Classes: {NUM_CLASSES}""",
                     )
                     
                     def get_db_stats():
-                        conn = sqlite3.connect(DB_NAME)
-                        c = conn.cursor()
-                        c.execute("SELECT COUNT(*) FROM logs")
-                        total_logs = c.fetchone()[0]
+                        if app_logic.collection is None:
+                            return "❌ Database: Not Connected"
                         
-                        c.execute("SELECT COUNT(DISTINCT model) FROM logs")
-                        unique_models = c.fetchone()[0]
-                        
-                        c.execute("SELECT COUNT(DISTINCT prediction) FROM logs")
-                        unique_predictions = c.fetchone()[0]
-                        
-                        conn.close()
-                        
-                        return f"""Total Predictions: {total_logs}
-Unique Models: {unique_models}
-Unique Classes: {unique_predictions}
-Database File: {DB_NAME}
-Status: ✅ Connected"""
+                        try:
+                            total_logs = app_logic.collection.count_documents({})
+                            db_size_mb = app_logic.db.command("dbStats")['dataSize'] / (1024 * 1024)
+                            
+                            return f"""### 📊 Database Statistics
+- **Database**: MongoDB Atlas
+- **Collection**: {COLLECTION_NAME}
+- **Total Logs**: {total_logs:,}
+- **Database Size**: {db_size_mb:.2f} MB
+- **Status**: ✅ Connected
+                            """
+                        except Exception as e:
+                            return f"❌ Database Error: {str(e)}"
                     
                     refresh_stats_btn = gr.Button("🔄 Refresh Stats", variant="primary")
                     refresh_stats_btn.click(
@@ -1136,16 +1295,16 @@ Status: ✅ Connected"""
                     gr.Markdown("⚠️ **Warning**: This will permanently delete all prediction history.")
                     
                     def backup_and_clear():
+                        if app_logic.collection is None:
+                            return "❌ Database not connected"
+                        
                         try:
-                            backup_path = f"rmp_history_backup_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
-                            import shutil
-                            shutil.copy(DB_NAME, backup_path)
+                            # Export current data to CSV backup
+                            backup_path = f"rmp_history_backup_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+                            df = pd.DataFrame(list(app_logic.collection.find()))
+                            df.to_csv(backup_path, index=False)
                             
-                            conn = sqlite3.connect(DB_NAME)
-                            c = conn.cursor()
-                            c.execute("DELETE FROM logs")
-                            conn.commit()
-                            conn.close()
+                            app_logic.collection.delete_many({})
                             
                             return f"✅ Database cleared! Backup saved: {backup_path}"
                         except Exception as e:
@@ -1185,26 +1344,29 @@ Status: ✅ Connected"""
     """)
 
 if __name__ == "__main__":
-    # Compatible launch configuration
     import os
     
+    # Detect if running on HF Spaces or locally
+    is_spaces = os.getenv("SPACE_ID") is not None
+    
     # Get environment variables or use defaults
-    server_name = os.getenv("GRADIO_SERVER_NAME", "localhost")
+    # HF Spaces needs 0.0.0.0, local can use localhost
+    server_name = os.getenv("GRADIO_SERVER_NAME", "0.0.0.0" if is_spaces else "127.0.0.1")
     server_port = int(os.getenv("PORT", os.getenv("GRADIO_SERVER_PORT", "7860")))
-    # Enable sharing for both local development and Azure deployment
-    share_app = os.getenv("GRADIO_SHARE", "true").lower() == "False"
+    # HF Spaces requires share=True, local doesn't need it
+    share_app = os.getenv("GRADIO_SHARE", "true" if is_spaces else "false").lower() != "false"
     
     print(f"🌿 RMP-Classification System App...")
     print(f"🌐 Server: {server_name}:{server_port}")
     print(f"🔗 Share: {share_app}")
-    # demo.launch(server_name=server_name, server_port=server_port, share=share_app)
+    print(f"🖥️  Device: {DEVICE} ({DEVICE_NAME})")
+    
     demo.launch(
         share=share_app,
         server_name=server_name,
         server_port=server_port,
         show_error=True,
-        inbrowser=True,
         quiet=False,
-        favicon_path=None,
-        ssl_verify=False
+        show_api=True,
     )
+    
