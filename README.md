@@ -264,31 +264,31 @@ sequenceDiagram
     rect rgb(200, 230, 201)
     Browser->>Browser: 🔍 Fetch public IP (ipify/fallback)
     end
-    
+
     rect rgb(255, 244, 179)
     Note over Gradio,HF: Model auto-loading
     Gradio->>HF: 📥 Download weights if not cached
     HF-->>Gradio: ✅ Model file
     end
-    
+
     rect rgb(187, 222, 251)
     User->>Gradio: 📤 Upload image + settings + IP
     end
-    
+
     rect rgb(255, 224, 178)
     Gradio->>Model: 🚀 Forward pass (ViT)
     Model-->>Gradio: 📊 logits/top-K results
     end
-    
+
     rect rgb(248, 187, 208)
     Gradio->>XAI: 🎨 Generate CAM/IG
     XAI-->>Gradio: 🖼️ Heatmap/overlay
     end
-    
+
     rect rgb(237, 231, 246)
     Gradio->>DB: ☁️ Insert log (timestamp, model, prediction, ip)
     end
-    
+
     rect rgb(178, 223, 219)
     Gradio-->>User: ✅ Result + charts + visuals
     end
