@@ -12,6 +12,7 @@ short_description: ViT-based rare medicinal plant classification with XAI
 ---
 
 
+
 # 🌿 RMP Classification System
 
 Self-supervised ViT ensemble for rare medicinal plants with built-in explainability, PDF/CSV exports, and SQLite logging (including client public IP).
