@@ -17,9 +17,6 @@ short_description: ViT-based rare medicinal plant classification with XAI
 
 Self-supervised ViT ensemble for rare medicinal plants with built-in explainability, PDF/CSV exports, and SQLite logging (including client public IP).
 
-[![GitHub](https://img.shields.io/badge/GitHub-azizulabedinazmi-blue?logo=github)](https://github.com/azizulabedinazmi)
-[![ORCID](https://img.shields.io/badge/ORCID-0009--0003--5269--6900-green?logo=orcid)](https://orcid.org/0009-0003-5269-6900)
-
 ---
 
 ## 💡 Highlights
