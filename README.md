@@ -346,6 +346,15 @@ sequenceDiagram
 
 ---
 
+## 👥 Development Team
+
+| Name | Role | Worked on | Profiles |
+| --- | --- | --- | --- |
+| **[Azizul Abedin Azmi](https://github.com/azizulabedinazmi)** | Lead Developer | Led development; dataset, testing, UI and report | [![GitHub](https://img.shields.io/badge/GitHub-Azizul%20Abedin%20Azmi-181717?logo=github&logoColor=white)](https://github.com/azizulabedinazmi) [![ORCID](https://img.shields.io/badge/ORCID-0009--0003--5269--6900-A6CE39?logo=orcid&logoColor=white)](https://orcid.org/0009-0003-5269-6900) |
+| **[Tanzila Afrin](https://github.com/Tanzila-Afrin)** | Developer | dataset, testing, UI and report | [![GitHub](https://img.shields.io/badge/GitHub-Tanzila%20Afrin-181717?logo=github&logoColor=white)](https://github.com/Tanzila-Afrin) [![ORCID](https://img.shields.io/badge/ORCID-0009--0007--9724--662X-A6CE39?logo=orcid&logoColor=white)](https://orcid.org/0009-0007-9724-662X) |
+
+---
+
 ## 🙏 Credits
 - timm (ViT), PyTorch, captum, plotly, gradio
 - Botanical research and XAI communities
