@@ -67,7 +67,7 @@ python app.py
 ```
 
 ### MongoDB Configuration (Optional)
-By default, the app connects to a shared MongoDB Atlas cluster. To use your own:
+Prediction logging is off until you set `MONGODB_URI`. To turn it on:
 
 1. **Create MongoDB Atlas cluster** (free tier available)
 2. **Set environment variable**:
@@ -298,7 +298,7 @@ sequenceDiagram
 ## 🧪 Usage Notes
 - **Class names**: Provide `class_names.txt` with 17 lines to override placeholder names (RMP_Class_0..16).
 - **Model loading**: App first checks local `models/` directory, then auto-downloads from HuggingFace Hub (`azizulabedinazmi/RMP-Classification-Models`) if missing.
-- **MongoDB setup**: Set `MONGODB_URI` environment variable (defaults to provided Atlas cluster). App gracefully handles connection failures.
+- **MongoDB setup**: Set `MONGODB_URI` environment variable (no default; logging is off without it). App gracefully handles connection failures.
 - **CAM target layer**: If using custom ViT variants, update `_get_target_layer` in `RMPResearcherApp` class.
 - **Performance**: Integrated Gradients is slower than CAM methods; HiResCAM is the fastest XAI option.
 - **IP tracking**: Captured via browser JS (ipify API) with Gradio request header fallback.

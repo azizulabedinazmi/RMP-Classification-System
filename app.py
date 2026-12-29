@@ -35,7 +35,7 @@ DEVICE_NAME = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "C
 IMAGE_SIZE = 224
 NUM_CLASSES = 17
 # MongoDB Configuration
-MONGO_URI = os.getenv("MONGODB_URI", "mongodb+srv://azmi:azmi@rmp-db.vhcs4ma.mongodb.net/?appName=RMP-DB")
+MONGO_URI = os.getenv("MONGODB_URI")
 DB_NAME = "RMP-DB"
 COLLECTION_NAME = "prediction_logs"
 HF_REPO_ID = "azizulabedinazmi/RMP-Classification-Models"
@@ -303,6 +303,13 @@ class RMPResearcherApp:
         }
         
     def init_db(self):
+        if not MONGO_URI:
+            print("⚠️ MONGODB_URI is not set. App will continue without database logging")
+            self.mongo_client = None
+            self.db = None
+            self.collection = None
+            return
+
         try:
             # Connect to MongoDB with 5 second timeout
             self.mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000)
